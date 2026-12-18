@@ -1,0 +1,25 @@
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Build output
+build/
+dist/
+*.spec
+
+# Secrets and user data (never commit)
+client_secret*.json
+*token*.json
+library.json
+.env
+
+# Generated / local
+samples/
+test-output/
+_upd*.zip
+*.log
+.DS_Store
+Thumbs.db
