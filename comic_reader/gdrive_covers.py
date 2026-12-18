@@ -339,12 +339,18 @@ def _parse_rar4_header(fetch, pos: int, size: int):
     return htype, flags, hsize, buf
 
 
-def rar_index_remote(fetch, size: int) -> tuple[str, bytes, list[dict]]:
+def rar_index_remote(fetch, size: int, max_images: int | None = None) -> tuple[str, bytes, list[dict]]:
     """Walk a RAR on Drive by reading only block headers (skipping compressed data).
 
     Returns (format, main_header_bytes, entries). Each entry has header_offset, header bytes,
     data offset, packed size, stored flag and name.
+    With max_images, stops as soon as that many image entries are seen (each header costs one
+    network round trip, so walking a whole 300-page archive just for its cover takes minutes).
     """
+    def enough() -> bool:
+        return max_images is not None and sum(
+            1 for e in entries if not e["dir"] and _is_cover_candidate(e["name"])) >= max_images
+
     sig = fetch(0, min(size, 8) - 1)
     entries: list[dict] = []
     if sig.startswith(b"Rar!\x1a\x07\x01\x00"):
@@ -386,6 +392,8 @@ def rar_index_remote(fetch, size: int) -> tuple[str, bytes, list[dict]]:
                                     "offset": pos + hend_rel, "size": data_size,
                                     "stored": ((comp >> 7) & 7) == 0, "dir": bool(fflags & 0x0001),
                                     "solid": bool(comp & 0x40), "encrypted": False})
+                    if enough():
+                        break
                 pos = pos + hend_rel + data_size
             except (EOFError, ValueError, struct.error, IndexError):
                 break
@@ -422,6 +430,8 @@ def rar_index_remote(fetch, size: int) -> tuple[str, bytes, list[dict]]:
                             "offset": pos + hsize, "size": pack, "stored": method == 0x30,
                             "dir": (flags & 0x00E0) == 0x00E0, "solid": bool(flags & 0x0010),
                             "encrypted": bool(flags & 0x0004)})
+            if enough():
+                break
             pos = pos + hsize + pack
             continue
         pos += hsize + (struct.unpack_from("<I", buf, 7)[0] if flags & 0x8000 and len(buf) >= 11 else 0)
@@ -482,7 +492,7 @@ def extract_single_entry(mini: bytes) -> bytes | None:
 
 def rar_cover_remote(fetch, size: int) -> bytes | None:
     """Cover of a RAR on Drive: walk headers, fetch only the cover entry, decode it."""
-    fmt, main, entries = rar_index_remote(fetch, size)
+    fmt, main, entries = rar_index_remote(fetch, size, max_images=3)
     images = sorted((e for e in entries if not e["dir"] and not e["encrypted"] and _is_cover_candidate(e["name"])),
                     key=lambda e: natural_key(e["name"]))
     for e in images[:3]:

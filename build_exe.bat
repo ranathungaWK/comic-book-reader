@@ -6,6 +6,6 @@ if not exist ".venv\Scripts\python.exe" (
     ".venv\Scripts\python.exe" -m pip install -r requirements.txt
 )
 ".venv\Scripts\python.exe" -m pip install pyinstaller
-".venv\Scripts\python.exe" -m PyInstaller --noconfirm --clean --windowed --name ComicReader main.py
+".venv\Scripts\python.exe" -m PyInstaller --noconfirm --clean --windowed --name ComicReader --icon comic_reader\assets\icon.ico --add-data "comic_reader\assets;comic_reader\assets" main.py
 echo.
 echo Done. Run dist\ComicReader\ComicReader.exe

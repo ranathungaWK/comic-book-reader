@@ -5,7 +5,9 @@ import argparse
 import sys
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QGuiApplication
+from pathlib import Path
+
+from PySide6.QtGui import QGuiApplication, QIcon
 from PySide6.QtWidgets import QApplication
 
 from .main_window import MainWindow
@@ -29,6 +31,11 @@ def main(argv=None) -> int:
     app = QApplication(sys.argv[:1])
     app.setApplicationName("Comic Reader")
     app.setOrganizationName("ComicReader")
+    icon_dir = Path(getattr(sys, "_MEIPASS", Path(__file__).parent)) / "comic_reader" / "assets" \
+        if hasattr(sys, "_MEIPASS") else Path(__file__).parent / "assets"
+    icon_file = icon_dir / "icon.png"
+    if icon_file.exists():
+        app.setWindowIcon(QIcon(str(icon_file)))
     store = Store()
     apply_theme(app, store.setting("theme") or "dark")
 
