@@ -5,6 +5,41 @@ from PySide6.QtGui import QColor, QFont, QPalette
 from PySide6.QtWidgets import QApplication
 
 THEMES: dict[str, dict[str, str]] = {
+    "reading_room": {
+        "name": "reading_room",
+        "canvas": "#14100D",
+        "sidebar": "#1B1511",
+        "topbar": "#1B1511",
+        "subbar": "#1F1814",
+        "surface": "#2A211B",
+        "surface_hover": "#352A22",
+        "surface_active": "#40332A",
+        "input_bg": "#241C17",
+        "border": "#3A2E25",
+        "border_subtle": "rgba(243, 235, 221, 0.06)",
+        "border_strong": "rgba(243, 235, 221, 0.12)",
+        "text_primary": "#F3EBDD",
+        "text_secondary": "#BFB1A0",
+        "text_muted": "#8A7D6E",
+        "accent": "#C0652A",
+        "accent_hover": "#D4742F",
+        "accent_pressed": "#A5531F",
+        "accent_soft": "rgba(192, 101, 42, 0.20)",
+        "gold": "#F2B84B",
+        "green": "#7DBB6A",
+        "red": "#E5604F",
+        "card_bg": "#1F1814",
+        "card_hover": "#2A211B",
+        "card_border": "#3A2E25",
+        "placeholder_bg": "#2A211B",
+        "placeholder_border": "#3A2E25",
+        "menu_bg": "#241C17",
+        "scroll_handle": "rgba(243, 235, 221, 0.18)",
+        "scroll_handle_hover": "rgba(243, 235, 221, 0.32)",
+        "hud_bg": "rgba(27, 21, 17, 240)",
+        "hud_border": "rgba(243, 235, 221, 0.14)",
+        "pill_bg": "rgba(20, 15, 12, 204)",
+    },
     "dark": {
         "name": "dark",
         "canvas": "#0E0E10",
@@ -112,9 +147,9 @@ THEMES: dict[str, dict[str, str]] = {
     },
 }
 
-_CURRENT_MODE = "glass"
-THEME_ORDER = ("glass", "dark", "light")
-THEME_LABELS = {"glass": "Liquid Glass", "dark": "Dark", "light": "Light"}
+_CURRENT_MODE = "reading_room"
+THEME_ORDER = ("reading_room", "dark", "light", "glass")
+THEME_LABELS = {"reading_room": "Reading Room", "glass": "Liquid Glass", "dark": "Dark", "light": "Light"}
 
 
 def current_theme() -> str:
@@ -122,11 +157,11 @@ def current_theme() -> str:
 
 
 def normalize_theme(mode) -> str:
-    return mode if mode in THEMES else "glass"
+    return mode if mode in THEMES else "reading_room"
 
 
 def next_theme(mode: str | None = None) -> str:
-    """Cycle Liquid Glass -> Dark -> Light -> Liquid Glass."""
+    """Cycle Reading Room -> Dark -> Light -> Liquid Glass -> Reading Room."""
     cur = normalize_theme(mode or _CURRENT_MODE)
     return THEME_ORDER[(THEME_ORDER.index(cur) + 1) % len(THEME_ORDER)]
 
@@ -137,7 +172,7 @@ def is_dark_like() -> bool:
 
 
 def tokens(mode: str | None = None) -> dict[str, str]:
-    return THEMES.get(mode or _CURRENT_MODE, THEMES["glass"])
+    return THEMES.get(mode or _CURRENT_MODE, THEMES["reading_room"])
 
 
 def build_stylesheet(mode: str = "dark") -> str:

@@ -27,9 +27,9 @@ DEFAULT_SETTINGS = {
     "sort": "title",
     "geometry": None,
     "gdrive_cache_limit_mb": 2048,
-    "theme": "glass",                # glass (Liquid Glass) | dark | light
+    "theme": "reading_room",         # reading_room | glass (Liquid Glass) | dark | light
     "theme_user_set": False,         # True once the user picks an appearance
-    "liquid_glass_upgrade": True,    # new installs start on Liquid Glass; old files upgraded once on load
+    "reading_room_default": True,    # old files are switched to the Reading Room theme once on load
     "slideshow": True,               # Liquid Glass background cover slideshow
 }
 
@@ -93,7 +93,7 @@ class Store:
     def __init__(self, path: Path | None = None):
         self.path = Path(path) if path else data_dir() / "library.json"
         self._lock = threading.RLock()
-        self.data = {"folders": [], "files": [], "books": {}, "settings": dict(DEFAULT_SETTINGS)}
+        self.data = {"folders": [], "files": [], "books": {}, "shelves": [], "settings": dict(DEFAULT_SETTINGS)}
         self.load()
 
     # ----------------------------------------------------------------- persistence
@@ -112,11 +112,15 @@ class Store:
         self.data["files"] = [str(f) for f in raw.get("files", [])]
         self.data["books"] = dict(raw.get("books", {}))
         self.data["settings"].update(raw.get("settings", {}))
-        if not raw.get("settings", {}).get("liquid_glass_upgrade"):
-            # One-time upgrade: switch existing installs to Liquid Glass unless the user
-            # later picks another appearance. Library folders, books and progress are untouched.
-            self.data["settings"]["theme"] = "glass"
-            self.data["settings"]["liquid_glass_upgrade"] = True
+        self.data["shelves"] = [
+            {"id": str(sh.get("id")), "name": str(sh.get("name", "Shelf")), "color": str(sh.get("color", "#C0652A")),
+             "books": [str(b) for b in sh.get("books", [])]}
+            for sh in raw.get("shelves", []) if isinstance(sh, dict) and sh.get("id")]
+        if not raw.get("settings", {}).get("reading_room_default"):
+            # One-time switch to the Reading Room theme (no white glass glow). Folders, books,
+            # shelves and progress are untouched; the user can pick another appearance later.
+            self.data["settings"]["theme"] = "reading_room"
+            self.data["settings"]["reading_room_default"] = True
             try:
                 self.save()
             except OSError:
@@ -213,6 +217,58 @@ class Store:
         if info.get("page", 0) > 0:
             return "reading"
         return "unread"
+
+    # ----------------------------------------------------------------- custom shelves
+    SHELF_COLORS = ["#C0652A", "#3D7EA6", "#B5473E", "#5E8C4A", "#8A5FA8", "#C79A2B"]
+
+    @property
+    def shelves(self) -> list[dict]:
+        return self.data["shelves"]
+
+    def shelf(self, shelf_id: str) -> dict | None:
+        return next((sh for sh in self.data["shelves"] if sh["id"] == shelf_id), None)
+
+    def create_shelf(self, name: str, color: str | None = None) -> dict:
+        name = name.strip() or "Shelf"
+        color = color or self.SHELF_COLORS[len(self.data["shelves"]) % len(self.SHELF_COLORS)]
+        sh = {"id": f"{int(time.time() * 1000):x}", "name": name, "color": color, "books": []}
+        self.data["shelves"].append(sh)
+        self.save()
+        return sh
+
+    def rename_shelf(self, shelf_id: str, name: str) -> None:
+        sh = self.shelf(shelf_id)
+        if sh and name.strip():
+            sh["name"] = name.strip()
+            self.save()
+
+    def set_shelf_color(self, shelf_id: str, color: str) -> None:
+        sh = self.shelf(shelf_id)
+        if sh:
+            sh["color"] = color
+            self.save()
+
+    def delete_shelf(self, shelf_id: str) -> None:
+        self.data["shelves"] = [sh for sh in self.data["shelves"] if sh["id"] != shelf_id]
+        self.save()
+
+    def add_to_shelf(self, shelf_id: str, path) -> bool:
+        sh, key = self.shelf(shelf_id), book_key(path)
+        if sh is None or key in sh["books"]:
+            return False
+        sh["books"].append(key)
+        self.save()
+        return True
+
+    def remove_from_shelf(self, shelf_id: str, path) -> None:
+        sh, key = self.shelf(shelf_id), book_key(path)
+        if sh and key in sh["books"]:
+            sh["books"].remove(key)
+            self.save()
+
+    def shelves_of(self, path) -> set[str]:
+        key = book_key(path)
+        return {sh["id"] for sh in self.data["shelves"] if key in sh["books"]}
 
     # ----------------------------------------------------------------- bookmarks
     def bookmarks(self, path) -> list[dict]:

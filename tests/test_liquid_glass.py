@@ -24,11 +24,11 @@ def check(name, ok, detail=""):
 from comic_reader import theme  # noqa: E402
 from comic_reader.store import Store, cache_dir  # noqa: E402
 
-check("three themes available", set(theme.THEMES) == {"glass", "dark", "light"})
-check("default theme is Liquid Glass", Store().setting("theme") == "glass", Store().setting("theme"))
-check("cycle glass -> dark -> light -> glass",
-      (theme.next_theme("glass"), theme.next_theme("dark"), theme.next_theme("light")) == ("dark", "light", "glass"))
-check("unknown theme falls back to glass", theme.normalize_theme("neon") == "glass")
+check("four themes available", set(theme.THEMES) == {"reading_room", "glass", "dark", "light"})
+check("default theme is Reading Room", Store().setting("theme") == "reading_room", Store().setting("theme"))
+check("cycle reading_room -> dark -> light -> glass -> reading_room",
+      (theme.next_theme("reading_room"), theme.next_theme("dark"), theme.next_theme("light"), theme.next_theme("glass")) == ("dark", "light", "glass", "reading_room"))
+check("unknown theme falls back to reading_room", theme.normalize_theme("neon") == "reading_room")
 check("glass stylesheet has transparent panels + glass rules",
       "Liquid Glass" in theme.GLASS_CSS and "transparent" in theme.GLASS_CSS)
 
@@ -37,7 +37,7 @@ lib = Path(TMP) / "library.json"
 lib.write_text(json.dumps({"folders": ["C:/comics"], "files": [], "books": {"k": {"page": 3}},
                            "settings": {"theme": "light", "sort": "recent"}}), "utf-8")
 s = Store(lib)
-check("existing install upgraded to Liquid Glass", s.setting("theme") == "glass")
+check("existing install moved to Reading Room", s.setting("theme") == "reading_room")
 check("upgrade keeps folders, books and other settings",
       s.data["folders"] == ["C:/comics"] and s.data["books"]["k"]["page"] == 3 and s.setting("sort") == "recent")
 s.set_setting("theme", "dark")
