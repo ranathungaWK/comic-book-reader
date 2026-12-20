@@ -6,7 +6,7 @@ import subprocess
 from pathlib import Path
 
 from PySide6.QtCore import QFileSystemWatcher, QSize, Qt, QThreadPool, QTimer, Signal
-from PySide6.QtGui import QIcon
+from PySide6.QtGui import QColor, QIcon, QPixmap
 from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QHBoxLayout, QInputDialog,
                                QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu, QMessageBox,
                                QPushButton, QSplitter, QVBoxLayout, QWidget)
@@ -18,7 +18,9 @@ from .library import Book, make_thumbnail, scan_root, standalone_book, thumb_fil
 from .store import Store, book_key
 from .backdrop import CoverBackdropWidget
 from .theme import THEME_LABELS, current_theme, next_theme
-from .ui_kit import (ROLE_CARD_META, ROLE_SIDEBAR_COUNT, ROLE_SIDEBAR_HEADER, ComicCardDelegate,
+from .shelf_ui import ShelfGrid, ShelfSidebar
+from .ui_kit import (ROLE_CARD_META, ROLE_SIDEBAR_COUNT, ROLE_SIDEBAR_DOT, ROLE_SIDEBAR_HEADER,
+                     ROLE_SIDEBAR_MUTED, ComicCardDelegate,
                      ContinueReadingStrip, FadeStackedWidget, SidebarDelegate,
                      make_apple_placeholder, make_search_icon)
 from .workers import Worker
@@ -158,7 +160,8 @@ class LibraryView(QWidget):
         lib_hdr.setObjectName("sectionHeader")
         sb_lay.addWidget(lib_hdr)
 
-        self.shelves = QListWidget()
+        self.shelves = ShelfSidebar()
+        self.shelves.books_dropped.connect(self._books_dropped)
         self.shelves.setObjectName("shelves")
         self.shelves.setMouseTracking(True)
         self.shelves.setItemDelegate(SidebarDelegate(self.shelves))
@@ -180,7 +183,7 @@ class LibraryView(QWidget):
         right_lay.addWidget(self.continue_strip)
 
         self.stack = FadeStackedWidget()
-        self.grid = QListWidget()
+        self.grid = ShelfGrid()
         self.grid.setObjectName("comicGrid")
         self.grid.setViewMode(QListWidget.ViewMode.IconMode)
         self.grid.setIconSize(QSize(160, 232))
@@ -230,7 +233,7 @@ class LibraryView(QWidget):
 
     @staticmethod
     def _theme_icon() -> str:
-        return {"glass": "\u25d0", "dark": "\u263e", "light": "\u2600"}.get(current_theme(), "\u25d0")
+        return {"reading_room": "\u2616", "glass": "\u25d0", "dark": "\u263e", "light": "\u2600"}.get(current_theme(), "\u2616")
 
     def _update_theme_tip(self):
         cur = current_theme()
@@ -317,6 +320,8 @@ class LibraryView(QWidget):
     def _rebuild_shelves(self):
         current = self.shelves.currentItem()
         current_key = current.data(ROLE_SHELF) if current else ("special", "all")
+        if tuple(current_key)[:1] == ("newshelf",):
+            current_key = getattr(self, "_last_sel", ("special", "all"))
         special_counts, shelf_counts = self._shelf_counts()
 
         self.shelves.blockSignals(True)
@@ -330,9 +335,28 @@ class LibraryView(QWidget):
             if ("special", key) == tuple(current_key):
                 restore = it
 
+        header = QListWidgetItem("MY SHELVES")
+        header.setFlags(Qt.ItemFlag.NoItemFlags)
+        header.setData(ROLE_SIDEBAR_HEADER, True)
+        self.shelves.addItem(header)
+        have = {book_key(b.path) for b in self.books}
+        for sh in self.store.shelves:
+            it = QListWidgetItem(sh["name"])
+            it.setData(ROLE_SHELF, ("myshelf", sh["id"]))
+            it.setData(ROLE_SIDEBAR_COUNT, sum(1 for k in sh["books"] if k in have))
+            it.setData(ROLE_SIDEBAR_DOT, sh["color"])
+            it.setToolTip("Drag comics here. Right-click to rename, recolour or delete.")
+            self.shelves.addItem(it)
+            if tuple(current_key)[:2] == ("myshelf", sh["id"]):
+                restore = it
+        new = QListWidgetItem("＋  New shelf")
+        new.setData(ROLE_SHELF, ("newshelf",))
+        new.setData(ROLE_SIDEBAR_MUTED, True)
+        self.shelves.addItem(new)
+
         names = sorted({b.shelf for b in self.books}, key=natural_key)
         if names:
-            header = QListWidgetItem("SHELVES")
+            header = QListWidgetItem("FOLDERS")
             header.setFlags(Qt.ItemFlag.NoItemFlags)
             header.setData(ROLE_SIDEBAR_HEADER, True)
             self.shelves.addItem(header)
@@ -378,6 +402,10 @@ class LibraryView(QWidget):
                 if key == "unread" and status != "unread":
                     continue
                 if key == "read" and status != "read":
+                    continue
+            elif sel[0] == "myshelf":
+                sh = self.store.shelf(sel[1])
+                if sh is None or book_key(b.path) not in sh["books"]:
                     continue
             elif not (b.shelf == sel[1] or b.shelf.startswith(sel[1] + " / ")):
                 continue
@@ -475,6 +503,13 @@ class LibraryView(QWidget):
         return bool(sel) and sel[0] == "gdrive"
 
     def _shelf_changed(self, *_):
+        cur = self.shelves.currentItem()
+        data = cur.data(ROLE_SHELF) if cur else None
+        if data and data[0] == "newshelf":
+            QTimer.singleShot(0, self.new_shelf)
+            return
+        if data:
+            self._last_sel = data
         if self.showing_drive():
             self.continue_strip.set_items([])
             self.heading.setText("Google Drive")
@@ -529,8 +564,13 @@ class LibraryView(QWidget):
         sel = cur.data(ROLE_SHELF) if cur else ("special", "all")
         if sel[0] == "special":
             self.heading.setText(SHELF_TITLES.get(sel[1], "Library"))
+        elif sel[0] == "myshelf":
+            sh = self.store.shelf(sel[1])
+            self.heading.setText(sh["name"] if sh else "Shelf")
         else:
             self.heading.setText(sel[1].rsplit(" / ", 1)[-1])
+        on_shelf = sel[0] in ("myshelf", "shelf")
+        self.grid.set_shelf_mode(on_shelf, self._card_delegate, ComicCardDelegate.CARD_W, ComicCardDelegate.CARD_H)
 
         self._update_continue_strip()
         books = self._visible_books()
@@ -556,13 +596,21 @@ class LibraryView(QWidget):
             self.grid.addItem(item)
             self._items[book_key(b.path)] = item
 
+        if on_shelf and books:
+            self._card_delegate.stagger_in([book_key(b.path) for b in books])
         self.count_label.show()
         self.count_label.setText(f"{len(books)} of {len(self.books)}" if len(books) != len(self.books)
                                  else f"{len(books)} comic" + ("" if len(books) == 1 else "s"))
         if books:
             self.stack.setCurrentWidget(self.grid)
         else:
-            if not self.store.folders and not self.store.files:
+            if sel[0] == "myshelf":
+                self.empty.setText(
+                    "<div style='font-size:20px; font-weight:700; margin-bottom:10px;'>This shelf is empty</div>"
+                    "<div style='font-size:13px; line-height:1.5;'>Drag a comic from <b>All Comics</b> onto this shelf "
+                    "in the sidebar,<br>or right-click a comic and choose <b>Add to shelf</b>.</div>"
+                )
+            elif not self.store.folders and not self.store.files:
                 self.empty.setText(
                     "<div style='font-size:20px; font-weight:700; margin-bottom:10px;'>Your library is empty</div>"
                     "<div style='font-size:13px; line-height:1.5;'>Click <b>+ Add Folder</b> to add the folder holding "
@@ -671,9 +719,36 @@ class LibraryView(QWidget):
         a_read = menu.addAction("Mark as Read")
         a_unread = menu.addAction("Mark as Unread")
         menu.addSeparator()
+        shelf_actions: dict = {}
+        sub = menu.addMenu("Add to shelf")
+        for sh in self.store.shelves:
+            shelf_actions[sub.addAction(sh["name"])] = sh["id"]
+        if self.store.shelves:
+            sub.addSeparator()
+        a_new_shelf = sub.addAction("New shelf…")
+        a_unshelve = None
+        cur = self.shelves.currentItem()
+        cur_data = cur.data(ROLE_SHELF) if cur else None
+        if cur_data and cur_data[0] == "myshelf":
+            a_unshelve = menu.addAction("Remove from this shelf")
+        menu.addSeparator()
         a_show = menu.addAction("Show in File Explorer")
         chosen = menu.exec(self.grid.viewport().mapToGlobal(pos))
         if chosen is None:
+            return
+        if chosen in shelf_actions:
+            self._add_to_shelf(shelf_actions[chosen], paths)
+            return
+        if chosen == a_new_shelf:
+            sh = self.new_shelf(select=False)
+            if sh:
+                self._add_to_shelf(sh["id"], paths)
+            return
+        if a_unshelve is not None and chosen == a_unshelve:
+            for p in paths:
+                self.store.remove_from_shelf(cur_data[1], p)
+            self._rebuild_shelves()
+            self.populate()
             return
         if chosen == a_open:
             self.open_requested.emit(paths[0])
@@ -701,6 +776,9 @@ class LibraryView(QWidget):
     def _shelf_menu(self, pos):
         item = self.shelves.itemAt(pos)
         data = item.data(ROLE_SHELF) if item else None
+        if data and data[0] == "myshelf":
+            self._my_shelf_menu(data[1], self.shelves.viewport().mapToGlobal(pos))
+            return
         if not data or data[0] != "shelf" or not data[2]:
             return
         menu = QMenu(self)
@@ -708,6 +786,74 @@ class LibraryView(QWidget):
         if menu.exec(self.shelves.viewport().mapToGlobal(pos)) == a_remove:
             self.store.remove_folder(data[2])
             self.refresh()
+
+    # ------------------------------------------------------------------ my shelves
+    def new_shelf(self, select: bool = True):
+        name, ok = QInputDialog.getText(self, "New shelf", "Shelf name (for example DC or Marvel):")
+        if not ok or not name.strip():
+            self._rebuild_shelves()
+            self.populate()
+            return None
+        sh = self.store.create_shelf(name)
+        self._rebuild_shelves()
+        if select:
+            self._select_shelf(sh["id"])
+        return sh
+
+    def _select_shelf(self, shelf_id: str):
+        for i in range(self.shelves.count()):
+            data = self.shelves.item(i).data(ROLE_SHELF)
+            if data and data[0] == "myshelf" and data[1] == shelf_id:
+                self.shelves.setCurrentRow(i)
+                return
+
+    def _add_to_shelf(self, shelf_id: str, paths: list[str]):
+        added = sum(1 for p in paths if self.store.add_to_shelf(shelf_id, p))
+        self._rebuild_shelves()
+        self.populate()
+        sh = self.store.shelf(shelf_id)
+        if sh and added:
+            self.heading_hint(f"Added {added} to {sh['name']}")
+
+    def heading_hint(self, text: str):
+        """Brief confirmation next to the count pill."""
+        old = self.count_label.text()
+        self.count_label.setText(text)
+        QTimer.singleShot(1800, lambda: self.count_label.setText(old))
+
+    def _books_dropped(self, shelf_id: str, paths: list):
+        self._add_to_shelf(shelf_id, paths)
+
+    def _my_shelf_menu(self, shelf_id: str, global_pos):
+        sh = self.store.shelf(shelf_id)
+        if sh is None:
+            return
+        menu = QMenu(self)
+        a_rename = menu.addAction("Rename…")
+        colors = menu.addMenu("Colour")
+        color_actions = {colors.addAction(c): c for c in self.store.SHELF_COLORS}
+        for act, c in color_actions.items():
+            pm = QPixmap(14, 14)
+            pm.fill(QColor(c))
+            act.setIcon(QIcon(pm))
+            act.setText(" ")
+        menu.addSeparator()
+        a_delete = menu.addAction("Delete shelf (comics are not deleted)")
+        chosen = menu.exec(global_pos)
+        if chosen is None:
+            return
+        if chosen == a_rename:
+            name, ok = QInputDialog.getText(self, "Rename shelf", "Name:", text=sh["name"])
+            if ok:
+                self.store.rename_shelf(shelf_id, name)
+        elif chosen in color_actions:
+            self.store.set_shelf_color(shelf_id, color_actions[chosen])
+        elif chosen == a_delete:
+            if QMessageBox.question(self, "Delete shelf", f"Delete the shelf '{sh['name']}'?\nThe comics stay in your library.") \
+                    == QMessageBox.StandardButton.Yes:
+                self.store.delete_shelf(shelf_id)
+        self._rebuild_shelves()
+        self.populate()
 
     def shutdown(self):
         self.drive.shutdown()

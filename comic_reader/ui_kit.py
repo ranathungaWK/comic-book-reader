@@ -14,6 +14,8 @@ from .theme import current_theme, is_dark_like, tokens
 ROLE_CARD_META = Qt.ItemDataRole.UserRole + 20
 ROLE_SIDEBAR_COUNT = Qt.ItemDataRole.UserRole + 21
 ROLE_SIDEBAR_HEADER = Qt.ItemDataRole.UserRole + 22
+ROLE_SIDEBAR_DOT = Qt.ItemDataRole.UserRole + 23      # colour (str) of a custom shelf's book spine
+ROLE_SIDEBAR_MUTED = Qt.ItemDataRole.UserRole + 24    # True for action rows such as '+ New shelf'
 
 
 def _elide_two_lines(fm: QFontMetrics, text: str, width: int) -> list[str]:
@@ -210,6 +212,7 @@ class ComicCardDelegate(QStyledItemDelegate):
     def __init__(self, view: QListWidget):
         super().__init__(view)
         self._view = view
+        self.shelf_gap = 0            # extra space under the cover for a wooden plank (shelf view)
         self._hover_row: int = -1
         self._hover_progress: dict[int, float] = {}
         self._hover_anims: dict[int, QVariantAnimation] = {}
@@ -221,6 +224,14 @@ class ComicCardDelegate(QStyledItemDelegate):
 
     def sizeHint(self, option, index) -> QSize:
         return QSize(self.CARD_W, self.CARD_H)
+
+    def stagger_in(self, keys: list[str], step_ms: int = 40, limit: int = 24):
+        """Books appear one after another (each fades in a little after the previous one)."""
+        from PySide6.QtCore import QTimer
+        for i, k in enumerate(keys[:limit]):
+            self._fade_progress[k] = 0.0
+            QTimer.singleShot(i * step_ms, lambda k=k: self.trigger_fade_in(k))
+        self._view.viewport().update()
 
     def trigger_fade_in(self, key: str):
         """Smoothly fade in a newly loaded cover image (220ms OutCubic)."""
@@ -311,7 +322,7 @@ class ComicCardDelegate(QStyledItemDelegate):
 
         rect = option.rect
         cx = rect.left() + (rect.width() - self.COVER_W) // 2
-        lift = round(4.0 * hover_t)
+        lift = round((9.0 if self.shelf_gap else 4.0) * hover_t)
         cy = rect.top() + 12 - lift
         cover_rect = QRectF(cx, cy, self.COVER_W, self.COVER_H)
 
@@ -322,7 +333,9 @@ class ComicCardDelegate(QStyledItemDelegate):
         # Subtle card selection backdrop
         if selected:
             sel_rect = QRectF(rect.adjusted(6, 4, -6, -4))
-            painter.setBrush(QColor(10, 132, 255, 70 if glass else (36 if dark else 26)))
+            sel_c = QColor(t["accent"])
+            sel_c.setAlpha(70 if glass else (46 if dark else 30))
+            painter.setBrush(sel_c)
             painter.setPen(QPen(QColor(t["accent"]), 1.2))
             painter.drawRoundedRect(sel_rect, 15, 15)
 
@@ -473,7 +486,7 @@ class ComicCardDelegate(QStyledItemDelegate):
 
         text_x = int(cover_rect.left())
         text_w = self.COVER_W
-        title_y = rect.top() + 12 + self.COVER_H + 8
+        title_y = rect.top() + 12 + self.COVER_H + 8 + self.shelf_gap
 
         f_title = QFont(option.font)
         f_title.setPointSizeF(9.5)
@@ -550,6 +563,24 @@ class SidebarDelegate(QStyledItemDelegate):
             painter.setPen(Qt.PenStyle.NoPen)
             painter.drawRoundedRect(pill, 10, 10)
 
+        drop_row = getattr(self.parent(), "drop_row", -1)
+        if drop_row == index.row():
+            painter.setBrush(QColor(t["accent_soft"]))
+            painter.setPen(QPen(QColor(t["accent"]), 1.5))
+            painter.drawRoundedRect(pill, 10, 10)
+
+        dot = index.data(ROLE_SIDEBAR_DOT)
+        muted = bool(index.data(ROLE_SIDEBAR_MUTED))
+        text_left = 12
+        if dot:
+            spine = QRectF(pill.left() + 13, pill.center().y() - 8, 7, 16)
+            painter.setBrush(QColor(dot))
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.drawRoundedRect(spine, 2, 2)
+            painter.setBrush(QColor(255, 255, 255, 46))
+            painter.drawRoundedRect(QRectF(spine.left() + 1.5, spine.top() + 2, 1.6, spine.height() - 4), 1, 1)
+            text_left = 28
+
         count = index.data(ROLE_SIDEBAR_COUNT)
         right_pad = 12
         if isinstance(count, int) and count >= 0:
@@ -579,11 +610,11 @@ class SidebarDelegate(QStyledItemDelegate):
         f.setPointSizeF(9.5)
         f.setWeight(QFont.Weight.DemiBold if selected else QFont.Weight.Medium)
         painter.setFont(f)
-        painter.setPen(QColor("#FFFFFF") if selected else QColor(t["text_primary"]))
+        painter.setPen(QColor("#FFFFFF") if selected else QColor(t["text_muted" if muted else "text_primary"]))
         fm = QFontMetrics(f)
-        avail_w = max(20, int(pill.width()) - 14 - right_pad)
+        avail_w = max(20, int(pill.width()) - text_left - 2 - right_pad)
         elided = fm.elidedText(text, Qt.TextElideMode.ElideRight, avail_w)
-        painter.drawText(QRectF(pill.left() + 12, pill.top(), avail_w, pill.height()),
+        painter.drawText(QRectF(pill.left() + text_left, pill.top(), avail_w, pill.height()),
                          Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, elided)
         painter.restore()
 
