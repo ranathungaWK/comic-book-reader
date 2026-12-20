@@ -19,6 +19,7 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="Comic Reader")
     parser.add_argument("path", nargs="?", help="comic file or folder to open")
     parser.add_argument("--autoclose-ms", type=int, default=0, help="quit after N ms (used for launch tests)")
+    parser.add_argument("--no-splash", action="store_true", help="skip the start-up splash")
     args = parser.parse_args(argv)
 
     if sys.platform == "win32":
@@ -39,10 +40,20 @@ def main(argv=None) -> int:
     store = Store()
     apply_theme(app, store.setting("theme") or "dark")
 
+    splash = None
+    if not args.no_splash:
+        from PySide6.QtGui import QPixmap
+        from .splash import SplashScreen
+        splash = SplashScreen(QPixmap(str(icon_file)) if icon_file.exists() else None)
+        splash.begin()
+
     win = MainWindow(store)
-    win.show()
+    if splash:
+        splash.finish(win.show)
+    else:
+        win.show()
     if args.path:
         QTimer.singleShot(0, lambda: win.open_path(args.path))
     if args.autoclose_ms:
-        QTimer.singleShot(args.autoclose_ms, win.close)
+        QTimer.singleShot(args.autoclose_ms + (0 if args.no_splash else 2400), win.close)
     return app.exec()
